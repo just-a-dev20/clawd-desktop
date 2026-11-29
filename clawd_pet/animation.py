@@ -70,6 +70,7 @@ class Pose:
     sparks: list[tuple[int, int]] = field(default_factory=list)
     zzz_phase: float | None = None
     bang: bool = False
+    question: bool = False  # "?" bubble: a session waits for the user
     confetti: list[tuple[float, float, int]] = field(default_factory=list)  # x, y, color index
     dumbbell: tuple[float, float] | None = None  # centre, in Clawd coordinates
 
@@ -144,12 +145,25 @@ CONFETTI_R = [2.0, 4.0, 6.0, 7.5, 8.5, 9.5, 10.0, 10.5]
 CONFETTI_VISIBLE = [1.0, 1.0, 1.0, 0.85, 0.7, 0.5, 0.3, 0.12]
 SLEEP_AFTER = 120.0  # seconds without T3 activity before naps become possible
 IDLE_CHOICES = [("look", 4), ("walk", 3), ("jump", 2), ("wave", 2), ("stretch", 1), ("gym", 1)]
+# what to do between actions in each non-working state, and how long to pause
+STATE_CHOICES = {"idle": IDLE_CHOICES, "waiting": [("wave", 3), ("jump", 1)], "queued": [("look", 1)]}
+STATE_GAPS = {"idle": (6.0, 16.0), "waiting": (1.0, 3.0), "queued": (2.0, 5.0)}
+REACTIONS = {"completed": "celebrate", "failed": "facepalm", "interrupted": "shrug"}
+EVENT_PRIORITY = ("failed", "interrupted", "completed")
+
+
+def strongest_event(events: list[str]) -> str | None:
+    for e in EVENT_PRIORITY:
+        if e in events:
+            return e
+    return None
 
 
 class Animator:
     def __init__(self, now: float, rng: random.Random | None = None):
         self.rng = rng or random.Random()
         self.working = False
+        self.state = "idle"
         self.x = 0.0
         self.action: Action | None = None
         self.action_start = 0.0
@@ -161,20 +175,27 @@ class Animator:
         self._last_v = neutral()
 
     # ------------------------------------------------------------------ events
-    def set_working(self, working: bool, now: float) -> None:
-        if working:
+    def update(self, state: str, events: list[str], now: float) -> None:
+        """state: 'idle' | 'queued' | 'working' | 'waiting'; events: runs that just ended."""
+        working = state == "working"
+        if state in ("working", "waiting"):
             self.last_active = now
-        if working == self.working:
-            return
-        self.working = working
-        if working:
-            self.bang_until = now + 1.0
+        reaction = None if working else strongest_event(events)
+        prev, self.state = self.state, state
+        if working != self.working:
+            self.working = working
             self._interrupt()
-            if abs(self.x) > 0.01:
-                self._begin(self._walk(0.0), now)
-        else:
-            self._interrupt()
-            self.start("celebrate", now)
+            if working:
+                self.bang_until = now + 1.0
+                if abs(self.x) > 0.01:
+                    self._begin(self._walk(0.0), now)
+        if reaction:
+            self.start(REACTIONS[reaction], now)
+        elif state != prev and state == "waiting":
+            self.start("wave", now)
+
+    def set_working(self, working: bool, now: float) -> None:
+        self.update("working" if working else "idle", [], now)
 
     def poke(self, now: float) -> None:
         self.last_active = now
@@ -193,6 +214,8 @@ class Animator:
             "gym": self._gym,
             "sleep": self._sleep,
             "celebrate": self._celebrate,
+            "facepalm": self._facepalm,
+            "shrug": self._shrug,
         }
         self._begin(builders[name](), now)
 
@@ -200,7 +223,7 @@ class Animator:
     def _begin(self, action: Action, now: float) -> None:
         self.action = action
         self.action_start = now
-        self.next_idle = now + action.duration + self.rng.uniform(6, 16)
+        self.next_idle = now + action.duration + self.rng.uniform(*STATE_GAPS.get(self.state, STATE_GAPS["idle"]))
 
     def _interrupt(self) -> None:
         if self.action is not None:
@@ -221,10 +244,10 @@ class Animator:
             return
         if self.working:
             return
-        if now - self.last_active > SLEEP_AFTER and self.rng.random() < 0.4:
+        if self.state == "idle" and now - self.last_active > SLEEP_AFTER and self.rng.random() < 0.4:
             self.start("sleep", now)
             return
-        names, weights = zip(*IDLE_CHOICES)
+        names, weights = zip(*STATE_CHOICES.get(self.state, IDLE_CHOICES))
         self.start(self.rng.choices(names, weights)[0], now)
 
     # ------------------------------------------------------------------ actions
@@ -352,6 +375,32 @@ class Animator:
 
         return Action("gym", tl, frames)
 
+    def _facepalm(self) -> Action:
+        # a run failed: slump, hand to the face, slow head shake
+        tl = Timeline()
+        tl.to({"bdy": 1.0, "edy": 1.0}, 0.3, "power2.out").wait(1.6)
+        tl.to({"bdy": 0.0, "edy": 0.0}, 0.4, "power2.inOut")
+
+        def body(t: float, pose: Pose) -> None:
+            if 0.15 < t < 2.0:
+                pose.left_arm = "facepalm"
+                pose.v["eh"] = 0.0
+                pose.v["brot"] = 2.0 * math.sin(t * 6)
+
+        return Action("facepalm", tl, body)
+
+    def _shrug(self) -> Action:
+        # a run was interrupted or cancelled: shrug and glance aside
+        tl = Timeline()
+        tl.to({"bdy": -0.6, "edx": -1.0}, 0.15, "power2.out").wait(0.9)
+        tl.to({"bdy": 0.0, "edx": 0.0}, 0.3, "power2.inOut")
+
+        def arms(t: float, pose: Pose) -> None:
+            if 0.1 < t < 1.1:
+                pose.left_arm = pose.right_arm = "shrug"
+
+        return Action("shrug", tl, arms)
+
     def _celebrate(self) -> Action:
         # Confetti Claude: 8 stomp frames on a 125ms loop; two bursts, the first one frame in
         # (hand at the top), the second at frame 6, mirrored from the other hand.
@@ -433,6 +482,7 @@ class Animator:
                 pose.sparks = [(r.randint(27, 33), r.randint(20, 21)) for _ in range(r.randint(0, 2))]
             elif act is None and abs(pose.v["x"]) >= 0.01:
                 self._begin(self._walk(0.0), now)
+        pose.question = self.state == "waiting"
         pose.bang = now < self.bang_until and (int((self.bang_until - now) * 6) % 3 != 0)
 
         self._last_v = pose.v

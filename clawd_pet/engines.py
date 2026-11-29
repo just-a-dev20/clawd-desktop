@@ -12,21 +12,22 @@ from PySide6.QtCore import QRectF
 from PySide6.QtGui import QPainter
 
 from . import sprite as classic_sprite
-from .animation import Animator
+from .animation import Animator, strongest_event
 from .claude_sprites import Clip, SpriteLibrary
 
 
 class ClassicEngine:
     name = "classic"
     tricks = [("Look around", "look"), ("Walk", "walk"), ("Jump", "jump"), ("Wave", "wave"),
-              ("Stretch", "stretch"), ("Lift weights", "gym"), ("Confetti", "celebrate"), ("Nap", "sleep")]
+              ("Stretch", "stretch"), ("Lift weights", "gym"), ("Confetti", "celebrate"), ("Facepalm", "facepalm"),
+              ("Shrug", "shrug"), ("Nap", "sleep")]
 
     def __init__(self, now: float):
         self.animator = Animator(now)
         self.size = (classic_sprite.GRID_W, classic_sprite.GRID_H)
 
-    def set_working(self, working: bool, now: float) -> None:
-        self.animator.set_working(working, now)
+    def update(self, state: str, events: list[str], now: float) -> None:
+        self.animator.update(state, events, now)
 
     def poke(self, now: float) -> None:
         self.animator.poke(now)
@@ -49,6 +50,14 @@ TRICK_LABELS = [
     ("Excited", "excitedPick"), ("Facepalm", "facepalm"), ("Breakdance", "breakOnce"), ("Hop", "startHop"),
     ("Confetti", "confettiCine"), ("Meditate", "meditate"),
 ]
+# What Clawd does between clips in each non-working state, and how long he pauses.
+STATE_POOLS = {
+    "idle": IDLE_WEIGHTS,
+    "waiting": {"point": 3, "wave": 2, "excitedPick": 1},  # a session needs you
+    "queued": {"thinking": 3, "eyes": 2, "lookAround": 1},  # a run is queued
+}
+STATE_GAPS = {"idle": (5.0, 14.0), "waiting": (0.6, 2.0), "queued": (1.5, 4.0)}
+REACTIONS = {"completed": "confettiCine", "failed": "facepalm", "interrupted": "disappointed"}
 MEDITATE_AFTER = 120.0
 PAD = 2  # transparent margin around the sprites, in sprite pixels
 
@@ -65,10 +74,11 @@ class ClaudeSpriteEngine:
             self.clips["eyes"] = Clip("eyes", eyes.name, 0, 12, end=len(eyes.frames) - 1, one_shot=True)
         self.stand = lib.sprites["LookingAround"]
         self.tricks = [(label, key) for label, key in TRICK_LABELS if key in self.clips]
-        self.idle_pool = [(k, w) for k, w in IDLE_WEIGHTS.items() if k in self.clips]
+        self.pools = {st: [(k, w) for k, w in pool.items() if k in self.clips] for st, pool in STATE_POOLS.items()}
 
-        used = {self.stand.name} | {self.clips[k].sprite for k in
-                                    [k for k, _ in self.idle_pool] + [k for _, k in self.tricks] + ["laptop", "laptopOut"]}
+        used_keys = [k for pool in self.pools.values() for k, _ in pool] + [k for _, k in self.tricks]
+        used_keys += [k for k in ["laptop", "laptopOut", *REACTIONS.values()] if k in self.clips]
+        used = {self.stand.name} | {self.clips[k].sprite for k in used_keys}
         sprites = [lib.sprites[n] for n in used]
         self.left = max(s.ax for s in sprites) + PAD
         self.up = max(s.ay for s in sprites) + PAD
@@ -76,7 +86,7 @@ class ClaudeSpriteEngine:
         down = max(s.h - s.ay for s in sprites) + PAD
         self.size = (int(round(self.left + right)), int(round(self.up + down)))
 
-        self.working = False
+        self.state = "idle"
         self.queue: list[str] = []
         self.clip: Clip | None = None
         self.clip_start = 0.0
@@ -90,17 +100,33 @@ class ClaudeSpriteEngine:
         self.clip = self.clips[keys[0]] if keys else None
         self.clip_start = now
 
-    def set_working(self, working: bool, now: float) -> None:
-        if working:
+    @property
+    def working(self) -> bool:
+        return self.state == "working"
+
+    def update(self, state: str, events: list[str], now: float) -> None:
+        """state: 'idle' | 'queued' | 'working' | 'waiting'; events: runs that just ended."""
+        if state in ("working", "waiting"):
             self.last_active = now
-        if working == self.working:
+        reaction = None if state == "working" else strongest_event(events)
+        prev = self.state
+        if state == prev and not reaction:
             return
-        self.working = working
-        if working:
-            self._play(["laptop"], now)  # unpacks the laptop, then loops the typing frames
-        else:
-            self._play(["laptopOut", "confettiCine"], now)
-            self.next_idle = now + 8 + self.rng.uniform(4, 10)
+        self.state = state
+        if state == "working":
+            if prev != "working":
+                self._play(["laptop"], now)  # unpacks the laptop, then loops the typing frames
+            return
+        keys = []
+        if prev == "working":
+            keys.append("laptopOut")
+        if reaction:
+            keys.append(REACTIONS[reaction])
+        if state == "waiting" and prev != "waiting":
+            keys.append("point")
+        if keys:
+            self._play(keys, now)
+        self.next_idle = now + self.rng.uniform(*STATE_GAPS[state])
 
     def poke(self, now: float) -> None:
         self.last_active = now
@@ -115,11 +141,14 @@ class ClaudeSpriteEngine:
     def _maybe_idle(self, now: float) -> None:
         if self.working or self.clip is not None or now < self.next_idle:
             return
-        if now - self.last_active > MEDITATE_AFTER and "meditate" in self.clips and self.rng.random() < 0.4:
+        pool = self.pools.get(self.state) or self.pools["idle"]
+        if self.state == "idle" and now - self.last_active > MEDITATE_AFTER and "meditate" in self.clips                 and self.rng.random() < 0.4:
             key = "meditate"
-        else:
-            keys, weights = zip(*self.idle_pool)
+        elif pool:
+            keys, weights = zip(*pool)
             key = self.rng.choices(keys, weights)[0]
+        else:
+            return
         self._play([key], now)
 
     # ------------------------------------------------------------------ frame
@@ -128,7 +157,7 @@ class ClaudeSpriteEngine:
         if self.clip is not None:
             frame, done = self.clip.frame_at(now - self.clip_start)
             if done:
-                self.next_idle = max(self.next_idle, now + self.rng.uniform(5, 14))
+                self.next_idle = max(self.next_idle, now + self.rng.uniform(*STATE_GAPS.get(self.state, (5, 14))))
                 if self.queue:
                     self._play(self.queue, now)
                     frame, _ = self.clip.frame_at(0)
@@ -144,3 +173,9 @@ class ClaudeSpriteEngine:
         y = (self.up - sprite.ay) * scale
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
         p.drawImage(QRectF(x, y, sprite.w * scale, sprite.h * scale), img)
+        if self.state == "waiting":
+            # "?" over the head of the standing body (top of the a0 box is 16 px above the anchor)
+            p.save()
+            p.scale(scale, scale)
+            classic_sprite.draw_question(p, self.left + 7, max(1, self.up - 16 - 8))
+            p.restore()

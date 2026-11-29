@@ -64,13 +64,29 @@ Options: `--scale N` (pixel size, 2-8), `--interval SECONDS` (poll rate, default
 - **Drag** to move him. The position is remembered.
 - **Click** to poke him (he hops).
 - **Right-click** for a menu: size, always-on-top, tricks (every animation the current look has), quit.
-- **Hover** to see how many T3 threads are working.
+- **Hover** to see how many T3 threads are waiting for you, working or queued.
 
-## How it knows T3 Code is working
+## Session states
 
-Every 1.5 s it opens `~/.t3/userdata/statev2.sqlite` **read-only** and counts threads with a
-run in `orchestration_v2_projection_runs` whose status is `running`. If the T3 server process
-in `server-runtime.json` is gone, runs left over from a crash are ignored. Nothing is ever
+| T3 Code | Clawd (original sprites) | Clawd (built-in) |
+| --- | --- | --- |
+| A thread waits for you (approval or question pending, or run `waiting`) | puts the laptop away, "?" over his head, points and waves at you | "?" over his head, waves and hops |
+| A run is `preparing` / `starting` / `running` | unpacks the laptop and types | opens the laptop and types |
+| Only queued runs | thinks, looks around | looks around |
+| Nothing open | idle clips, meditates after 2 quiet minutes | idle tricks, naps after 2 quiet minutes |
+| A run just `completed` | confetti | confetti stomp |
+| A run just `failed` | facepalm | facepalm |
+| A run was `interrupted` / `cancelled` | disappointed | shrug |
+
+"Waiting for you" wins over "working", so a blocked session gets your attention even while
+others still run. End-of-run reactions play once nothing else is working.
+
+## How it reads T3 Code
+
+Every 1.5 s it opens `~/.t3/userdata/statev2.sqlite` **read-only**: open runs from
+`orchestration_v2_projection_runs`, pending rows from `orchestration_v2_projection_runtime_requests`,
+and the final status of runs that closed since the last poll. If the T3 server process in
+`server-runtime.json` is gone, runs left over from a crash are ignored. Nothing is ever
 written to T3 Code's data.
 
 Debug the detector on its own:

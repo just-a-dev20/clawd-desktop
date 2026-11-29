@@ -71,14 +71,16 @@ class PetWindow(QWidget):
     # -- animation --------------------------------------------------------
     def _tick(self) -> None:
         now = time.monotonic()
-        self.engine.set_working(self.watcher.working, now)
-        n = self.watcher.active_threads
+        snap = self.watcher.snapshot
+        self.engine.update(snap.state, self.watcher.drain_events(), now)
         if self.watcher.error:
             tip = f"Clawd: can't read T3 Code state\n{self.watcher.error}"
-        elif n:
-            tip = f"Clawd is typing — {n} T3 thread{'s' if n != 1 else ''} working"
         else:
-            tip = "Clawd is chilling — no T3 threads working"
+            parts = [f"{n} {label}" for n, label in ((snap.waiting, "waiting for you"), (snap.working, "working"),
+                                                     (snap.queued, "queued")) if n]
+            headline = {"waiting": "Clawd needs you", "working": "Clawd is typing",
+                        "queued": "Clawd is thinking", "idle": "Clawd is chilling"}[snap.state]
+            tip = f"{headline} — " + (", ".join(parts) + " (T3 threads)" if parts else "no T3 threads active")
         if tip != self.toolTip():
             self.setToolTip(tip)
         self.update()

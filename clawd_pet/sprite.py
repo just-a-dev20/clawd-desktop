@@ -43,6 +43,8 @@ ARMS_LEFT = {
     "db_mid": [(3, 15, 4, 2), (2, 13, 2, 3)],
     "db_high": [(3, 15, 4, 2), (2, 11, 2, 5)],
     "db_up": [(3, 6, 2, 11), (3, 15, 4, 2)],
+    "facepalm": [(3, 15, 4, 2), (4, 12, 2, 4), (6, 11, 6, 3)],
+    "shrug": [(3, 15, 4, 2), (1, 13, 2, 3)],
 }
 ARMS_RIGHT = {
     "rest": [(21, 15, 4, 2)],
@@ -50,6 +52,7 @@ ARMS_RIGHT = {
     "type_up": [(21, 16, 3, 2), (24, 17, 2, 2), (26, 18, 2, 1)],
     "type_down": [(21, 16, 3, 2), (24, 18, 2, 2), (26, 20, 2, 1)],
     "up": [(23, 6, 2, 11), (21, 15, 4, 2)],
+    "shrug": [(21, 15, 4, 2), (25, 13, 2, 3)],
 }
 LEG_XS = (7, 10, 16, 19)
 LEG_W = 2
@@ -106,6 +109,8 @@ def draw(p: QPainter, scale: int, pose: Pose) -> None:
     if pose.bang:
         _outlined(p, 14, 1, 2, 4, BANG, BANG_OUTLINE)
         _outlined(p, 14, 6, 2, 1, BANG, BANG_OUTLINE)
+    if pose.question:
+        draw_question(p, 12, 0)
     for x, y, c in pose.confetti:
         _rect(p, round(x), round(y), 1, 1, CONFETTI[c])
     p.restore()
@@ -172,6 +177,18 @@ def _draw_body(p: QPainter, pose: Pose) -> None:
         else:
             _rect(p, x, ey, 2, 3, EYE)
     p.restore()
+
+
+QUESTION = [".##.", "#..#", "...#", "..#.", "....", "..#."]
+
+
+def draw_question(p: QPainter, x: float, y: float) -> None:
+    """Pixel "?" with an outline: a session is waiting for the user."""
+    cells = [(cx, cy) for cy, row in enumerate(QUESTION) for cx, ch in enumerate(row) if ch == "#"]
+    for cx, cy in cells:
+        _rect(p, x + cx - 1, y + cy - 1, 3, 3, BANG_OUTLINE)
+    for cx, cy in cells:
+        _rect(p, x + cx, y + cy, 1, 1, BANG)
 
 
 def _draw_zzz(p: QPainter, phase: float) -> None:
