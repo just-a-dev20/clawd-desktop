@@ -15,7 +15,7 @@ if sys.platform.startswith("linux") and os.environ.get("WAYLAND_DISPLAY") and "Q
     os.environ["QT_QPA_PLATFORM"] = "xcb"
 
 from PySide6.QtCore import QDir, QLockFile, QPoint, QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QIcon, QPainter
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 from .claude_sprites import load_library
@@ -24,6 +24,7 @@ from .t3status import T3Watcher, default_t3_home
 
 FRAME_MS = 50
 DRAG_THRESHOLD = 4
+ICON_PATH = Path(__file__).resolve().parent.parent / "assets" / "icon.ico"
 
 
 class PetWindow(QWidget):
@@ -111,13 +112,7 @@ class PetWindow(QWidget):
             print("clawd: no system tray, staying visible while T3 Code is closed", file=sys.stderr)
             self.always_show = True
             return
-        w, h = self.engine.size
-        pix = QPixmap(w * 2, h * 2)
-        pix.fill(Qt.GlobalColor.transparent)
-        p = QPainter(pix)
-        self.engine.paint(p, 2, time.monotonic())
-        p.end()
-        self.tray = QSystemTrayIcon(QIcon(pix), self)
+        self.tray = QSystemTrayIcon(QApplication.windowIcon(), self)
         self.tray.setToolTip("Clawd")
         menu = QMenu(self)
         show = QAction("Show when T3 Code is closed", menu, checkable=True, checked=self.always_show)
@@ -220,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Clawd")
+    app.setWindowIcon(QIcon(str(ICON_PATH)))
     app.setQuitOnLastWindowClosed(False)  # Clawd hides while T3 Code is closed; quit from his menu or the tray
 
     # One Clawd at a time: he starts hidden, so a second launch is easy to make by accident.
