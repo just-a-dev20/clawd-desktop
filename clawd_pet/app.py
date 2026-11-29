@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import os
 import sys
 import time
@@ -13,9 +14,9 @@ if sys.platform.startswith("linux") and os.environ.get("WAYLAND_DISPLAY") and "Q
     # XWayland (xcb) lets the pet sit where you put it.
     os.environ["QT_QPA_PLATFORM"] = "xcb"
 
-from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QPainter
-from PySide6.QtWidgets import QApplication, QMenu, QWidget
+from PySide6.QtCore import QDir, QLockFile, QPoint, QSettings, Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 from .claude_sprites import load_library
 from .engines import ClassicEngine, ClaudeSpriteEngine
@@ -26,10 +27,13 @@ DRAG_THRESHOLD = 4
 
 
 class PetWindow(QWidget):
-    def __init__(self, watcher: T3Watcher, engine: ClassicEngine | ClaudeSpriteEngine, scale: int | None = None):
+    def __init__(self, watcher: T3Watcher, engine: ClassicEngine | ClaudeSpriteEngine, scale: int | None = None,
+                 always_show: bool = False):
         super().__init__(None)
         self.watcher = watcher
         self.engine = engine
+        self.always_show = always_show
+        self.tray: QSystemTrayIcon | None = None
         self.settings = QSettings("clawd-desktop", "clawd-pet")
         self.on_top = self.settings.value("on_top", True, type=bool)
         self.scale = scale or self.settings.value("scale", 4, type=int)
@@ -83,7 +87,51 @@ class PetWindow(QWidget):
             tip = f"{headline} — " + (", ".join(parts) + " (T3 threads)" if parts else "no T3 threads active")
         if tip != self.toolTip():
             self.setToolTip(tip)
-        self.update()
+            if self.tray:
+                self.tray.setToolTip(tip)
+        self._sync_visibility()
+        if self.isVisible():
+            self.update()
+
+    def _sync_visibility(self) -> None:
+        """Show Clawd while T3 Code runs, hide him while it's closed."""
+        running = self.watcher.t3_running
+        if running is None:  # no poll yet
+            return
+        want = running or self.always_show
+        if want and not self.isVisible():
+            self.show()
+        elif not want and self.isVisible() and self._press_pos is None:
+            self.hide()
+
+    def make_tray(self) -> None:
+        """Tray icon, so Clawd can be quit while he's hidden."""
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            # Without a tray a hidden Clawd could only be killed, so keep him visible.
+            print("clawd: no system tray, staying visible while T3 Code is closed", file=sys.stderr)
+            self.always_show = True
+            return
+        w, h = self.engine.size
+        pix = QPixmap(w * 2, h * 2)
+        pix.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pix)
+        self.engine.paint(p, 2, time.monotonic())
+        p.end()
+        self.tray = QSystemTrayIcon(QIcon(pix), self)
+        self.tray.setToolTip("Clawd")
+        menu = QMenu(self)
+        show = QAction("Show when T3 Code is closed", menu, checkable=True, checked=self.always_show)
+        show.triggered.connect(self._set_always_show)
+        menu.addAction(show)
+        menu.addSeparator()
+        menu.addAction("Quit", QApplication.quit)
+        self.tray.setContextMenu(menu)
+        self.tray.show()
+
+    def _set_always_show(self, checked: bool) -> None:
+        self.always_show = checked
+        self.settings.setValue("always_show", checked)
+        self._sync_visibility()
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
@@ -156,7 +204,7 @@ class PetWindow(QWidget):
         pos = self.pos()
         self._apply_flags()
         self.move(pos)
-        self.show()
+        self.show()  # setWindowFlags hides the window; the next tick hides it again if T3 Code is closed
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -166,11 +214,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--classic", action="store_true", help="use the built-in animation, not the Claude app's sprites")
     parser.add_argument("--claude-asar", type=Path, default=None, help="path to the Claude desktop app's app.asar")
     parser.add_argument("--interval", type=float, default=1.5, help="seconds between T3 state polls")
+    parser.add_argument("--always-show", action="store_true", default=None,
+                        help="stay visible while T3 Code is closed (default: hide)")
     args = parser.parse_args(argv)
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Clawd")
-    app.setQuitOnLastWindowClosed(True)
+    app.setQuitOnLastWindowClosed(False)  # Clawd hides while T3 Code is closed; quit from his menu or the tray
+
+    # One Clawd at a time: he starts hidden, so a second launch is easy to make by accident.
+    # per user: /tmp is shared on Linux
+    lock = QLockFile(QDir.temp().filePath(f"clawd-desktop-{getpass.getuser()}.lock"))
+    if not lock.tryLock(0):
+        print("clawd: already running", file=sys.stderr)
+        return 0
 
     watcher = T3Watcher(args.t3_home, args.interval)
     watcher.start()
@@ -181,8 +238,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"clawd: using sprites from {lib.source}", file=sys.stderr)
     elif not args.classic:
         print("clawd: Claude desktop app not found, using built-in animation", file=sys.stderr)
-    pet = PetWindow(watcher, engine, args.scale)
-    pet.show()
+    always_show = args.always_show or QSettings("clawd-desktop", "clawd-pet").value("always_show", False, type=bool)
+    pet = PetWindow(watcher, engine, args.scale, always_show)
+    pet.make_tray()  # the window shows itself once the first poll finds T3 Code running
     code = app.exec()
     watcher.stop()
     return code

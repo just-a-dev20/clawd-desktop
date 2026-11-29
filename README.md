@@ -47,6 +47,11 @@ Linux:
 
 The first run creates `.venv/` and installs `PySide6-Essentials`. Requires Python 3.10+.
 
+Both scripts start Clawd in the background and return. He stays hidden while T3 Code is
+closed and appears when it starts (he watches for the T3 server process named in
+`~/.t3/userdata/server-runtime.json`). Quit him from his right-click menu or from the tray icon. Only one Clawd runs at a time.
+Without a system tray he stays visible. On Linux his output goes to `~/.cache/clawd.log`.
+
 Manual:
 
 ```sh
@@ -57,7 +62,8 @@ python -m venv .venv
 
 Options: `--scale N` (pixel size, 2-8), `--interval SECONDS` (poll rate, default 1.5),
 `--t3-home PATH` (default `$T3CODE_HOME` or `~/.t3`), `--classic` (built-in animation),
-`--claude-asar PATH` (Claude app's `app.asar`).
+`--claude-asar PATH` (Claude app's `app.asar`), `--always-show` (stay visible while T3 Code is closed;
+also a toggle in the tray menu, remembered).
 
 ## Controls
 
@@ -65,6 +71,7 @@ Options: `--scale N` (pixel size, 2-8), `--interval SECONDS` (poll rate, default
 - **Click** to poke him (he hops).
 - **Right-click** for a menu: size, always-on-top, tricks (every animation the current look has), quit.
 - **Hover** to see how many T3 threads are waiting for you, working or queued.
+- **Tray icon**: status on hover; menu to keep him visible while T3 Code is closed, and quit.
 
 ## Session states
 

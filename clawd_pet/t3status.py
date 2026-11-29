@@ -101,6 +101,7 @@ class T3Watcher:
         self.interval = interval
         self.snapshot = Snapshot()
         self.error: str | None = None
+        self.t3_running: bool | None = None  # None until the first poll
         self._open_runs: dict[str, str] | None = None  # run_id -> status at the last poll
         self._events: list[str] = []
         self._lock = threading.Lock()
@@ -136,6 +137,17 @@ class T3Watcher:
             return True  # unknown: trust the database
         pid = data.get("pid")
         return pid_alive(int(pid)) if isinstance(pid, int) else True
+
+    def server_present(self) -> bool:
+        """True while a T3 Code server is up: its runtime file names a live process.
+
+        Strict, unlike ``_server_running``: an unreadable file or one without a pid counts as down.
+        """
+        try:
+            pid = json.loads(self.runtime_path.read_text(encoding="utf-8")).get("pid")
+            return isinstance(pid, int) and pid_alive(pid)
+        except Exception:  # never let a bad runtime file kill the watcher thread
+            return False
 
     def poll_once(self) -> tuple[Snapshot, list[str]]:
         if not self.db_path.exists():
@@ -179,6 +191,7 @@ class T3Watcher:
 
     def _loop(self) -> None:
         while not self._stop.is_set():
+            self.t3_running = self.server_present()
             try:
                 snap, events = self.poll_once()
                 self.snapshot = snap
@@ -197,7 +210,7 @@ if __name__ == "__main__":
     while True:
         try:
             s, ev = w.poll_once()
-            print(time.strftime("%H:%M:%S"), s.state, s, ev or "")
+            print(time.strftime("%H:%M:%S"), "t3 up" if w.server_present() else "t3 down", s.state, s, ev or "")
         except Exception as e:
             print("error:", e)
         time.sleep(2)
