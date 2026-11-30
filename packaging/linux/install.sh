@@ -8,8 +8,8 @@
 #   ./install.sh --autostart   install or update, and start Clawd when you log in
 #   ./install.sh --uninstall   remove all of the above
 set -e
-case "$1" in
-  "" | --autostart | --uninstall) ;;
+case "$#:$1" in
+  0: | 1:--autostart | 1:--uninstall) ;;
   *) echo "Usage: $0 [--autostart | --uninstall]" >&2; exit 2 ;;
 esac
 here=$(cd "$(dirname "$0")" && pwd)

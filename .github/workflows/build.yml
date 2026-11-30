@@ -62,7 +62,8 @@ jobs:
           if (Test-Path $startup) { throw 'unticked startup shortcut is still there' }
           $p = Start-Clawd
 
-          Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          $u = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "uninstaller exited with code $($u.ExitCode)" }
           Wait-Until 'uninstall to stop Clawd and remove its folder' { $p.HasExited -and -not (Test-Path $app) }
           if (Test-Path $menu) { throw 'uninstaller left the Start menu shortcut' }
       - uses: actions/upload-artifact@v5
@@ -100,14 +101,20 @@ jobs:
           test -f "$menu"
           test -f "$autostart"
           # Xvfb loads the bundled xcb plugin, as a desktop session does; --always-show paints the pet
-          code=0; xvfb-run -a timeout 8 "$HOME/.local/bin/clawd" --always-show || code=$?
-          test "$code" = 124  # still running when the timeout stopped it
+          xvfb-run -a "$HOME/.local/bin/clawd" --always-show &
+          sleep 8
+          pgrep -u "$(id -u)" -x clawd  # still running
 
-          "$pkg/install.sh"  # update without --autostart turns autostart off
+          "$pkg/install.sh"  # update over the running Clawd; without --autostart it turns autostart off
+          for i in 1 2 3 4 5; do pgrep -u "$(id -u)" -x clawd >/dev/null || break; sleep 1; done
+          test -z "$(pgrep -u "$(id -u)" -x clawd)"
+          wait
           test -x "$HOME/.local/bin/clawd"
           test ! -e "$autostart"
 
+          "$pkg/install.sh" --autostart
           "$pkg/install.sh" --uninstall
+          test ! -e "$autostart"
           test ! -e "$app"
           test ! -L "$HOME/.local/bin/clawd"
           test ! -e "$menu"
