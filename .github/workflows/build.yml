@@ -112,8 +112,19 @@ jobs:
           test -x "$HOME/.local/bin/clawd"
           test ! -e "$autostart"
 
+          code=0; "$pkg/install.sh" --autostart extra 2>/dev/null || code=$?
+          test "$code" = 2  # usage error, nothing touched
+
           "$pkg/install.sh" --autostart
-          "$pkg/install.sh" --uninstall
+          test -f "$autostart"
+          xvfb-run -a "$HOME/.local/bin/clawd" --always-show &  # the updated install starts too
+          sleep 8
+          pgrep -u "$(id -u)" -x clawd
+
+          "$pkg/install.sh" --uninstall  # stops the running Clawd
+          for i in 1 2 3 4 5; do pgrep -u "$(id -u)" -x clawd >/dev/null || break; sleep 1; done
+          test -z "$(pgrep -u "$(id -u)" -x clawd)"
+          wait
           test ! -e "$autostart"
           test ! -e "$app"
           test ! -L "$HOME/.local/bin/clawd"
