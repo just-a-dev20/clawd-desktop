@@ -40,7 +40,7 @@ Download from the [Releases](https://github.com/just-a-dev20/clawd-desktop/relea
   sign in. Uninstall from *Settings > Apps*. The installer isn't code-signed, so SmartScreen
   may warn: choose *More info > Run anyway*.
 - **Linux (x86_64):** unpack `clawd-<version>-linux-x86_64.tar.gz` and run `./install.sh`
-  (add `--autostart` to start Clawd when you log in). It installs to
+  (add `--autostart` to start Clawd when you log in; rerunning without it turns that off). It installs to
   `~/.local/share/clawd-desktop`, links `~/.local/bin/clawd` and adds an app-menu entry.
   Remove it with `./install.sh --uninstall`.
 
@@ -128,6 +128,8 @@ python -m clawd_pet.t3status
 
 ## Start with your session
 
+The installers above can set this up for you. When running from source:
+
 - Windows: press `Win+R`, run `shell:startup`, and put a shortcut to `run.cmd` there.
 - Linux: create `~/.config/autostart/clawd.desktop`:
 
@@ -149,8 +151,8 @@ python packaging/build.py
 This makes a standalone app folder with PyInstaller (`dist/Clawd/Clawd.exe` or
 `dist/clawd/clawd`), then the installer: `dist/Clawd-Setup-<version>.exe` on Windows (needs
 [Inno Setup 6](https://jrsoftware.org/isinfo.php)) or `dist/clawd-<version>-linux-x86_64.tar.gz`
-on Linux. `--app-only` skips the installer. CI builds and smoke-tests both on every pull
-request; pushing a `v*` tag publishes them as a GitHub release.
+on Linux. `--app-only` skips the installer. The version comes from `clawd_pet/__init__.py`. CI builds and smoke-tests both on every pull
+request; pushing a `v*` tag that matches that version publishes them as a GitHub release.
 
 ## Layout
 

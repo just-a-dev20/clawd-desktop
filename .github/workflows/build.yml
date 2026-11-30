@@ -27,20 +27,44 @@ jobs:
       - name: Smoke test the installer
         shell: pwsh
         run: |
-          $setup = Get-Item dist\Clawd-Setup-*.exe
-          Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/TASKS=startup' -Wait
+          $setup = (Get-Item dist\Clawd-Setup-*.exe).FullName
           $app = "$env:LOCALAPPDATA\Programs\Clawd"
           $startup = [Environment]::GetFolderPath('Startup') + '\Clawd.lnk'
-          if (-not (Test-Path "$app\Clawd.exe")) { throw 'Clawd.exe not installed' }
-          if (-not (Test-Path $startup)) { throw 'startup shortcut missing' }
-          $p = Start-Process "$app\Clawd.exe" -PassThru
-          Start-Sleep -Seconds 8
-          if ($p.HasExited) { throw "Clawd exited with code $($p.ExitCode)" }
+          $menu = [Environment]::GetFolderPath('Programs') + '\Clawd.lnk'
+          function Invoke-Setup($tasks) {
+            $s = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/MERGETASKS=$tasks" -Wait -PassThru
+            if ($s.ExitCode -ne 0) { throw "setup exited with code $($s.ExitCode)" }
+          }
+          function Start-Clawd {
+            # --always-show: show and paint the pet although T3 Code isn't running here
+            $p = Start-Process "$app\Clawd.exe" -ArgumentList '--always-show' -PassThru
+            Start-Sleep -Seconds 8
+            if ($p.HasExited) { throw "Clawd exited with code $($p.ExitCode)" }
+            $p
+          }
+          function Wait-Until($what, $done) {
+            $deadline = (Get-Date).AddSeconds(60)
+            while (-not (& $done)) {
+              if ((Get-Date) -gt $deadline) { throw "timed out waiting for: $what" }
+              Start-Sleep -Seconds 1
+            }
+          }
+
+          Invoke-Setup 'startup'
+          foreach ($f in "$app\Clawd.exe", "$app\_internal\assets\icon.ico", $menu, $startup) {
+            if (-not (Test-Path $f)) { throw "missing $f" }
+          }
+          $p = Start-Clawd
+
+          # Upgrade over the running Clawd, with autostart unticked this time.
+          Invoke-Setup '!startup'
+          Wait-Until 'setup to stop the running Clawd' { $p.HasExited }
+          if (Test-Path $startup) { throw 'unticked startup shortcut is still there' }
+          $p = Start-Clawd
+
           Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
-          Start-Sleep -Seconds 5
-          if (-not $p.HasExited) { throw 'uninstaller left Clawd running' }
-          if (Test-Path "$app\Clawd.exe") { throw 'uninstaller left Clawd.exe' }
-          if (Test-Path $startup) { throw 'uninstaller left the startup shortcut' }
+          Wait-Until 'uninstall to stop Clawd and remove its folder' { $p.HasExited -and -not (Test-Path $app) }
+          if (Test-Path $menu) { throw 'uninstaller left the Start menu shortcut' }
       - uses: actions/upload-artifact@v5
         with:
           name: windows
@@ -53,21 +77,40 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: Install Qt's X11 libraries (PyInstaller bundles them) and Xvfb
+        run: >-
+          sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libfontconfig1 libdbus-1-3
+          libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
+          libxcb-render-util0 libxcb-shape0 libxcb-xkb1 xvfb
       - run: python -m pip install -r requirements.txt -r requirements-build.txt
       - run: python packaging/build.py
       - name: Smoke test the tarball
         run: |
           export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
+          unset XDG_CONFIG_HOME XDG_DATA_HOME  # the runner sets these; keep everything under the test HOME
           tar -xzf dist/clawd-*-linux-x86_64.tar.gz -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP"/clawd-*/install.sh --autostart
+          pkg=$(echo "$RUNNER_TEMP"/clawd-*)
+          app="$HOME/.local/share/clawd-desktop"
+          menu="$HOME/.local/share/applications/clawd.desktop"
+          autostart="$HOME/.config/autostart/clawd.desktop"
+
+          "$pkg/install.sh" --autostart
           test -x "$HOME/.local/bin/clawd"
-          test -f "$HOME/.local/share/applications/clawd.desktop"
-          test -f "$HOME/.config/autostart/clawd.desktop"
-          code=0; QT_QPA_PLATFORM=offscreen timeout 8 "$HOME/.local/bin/clawd" || code=$?
+          test -f "$app/_internal/assets/icon.ico"
+          test -f "$menu"
+          test -f "$autostart"
+          # Xvfb loads the bundled xcb plugin, as a desktop session does; --always-show paints the pet
+          code=0; xvfb-run -a timeout 8 "$HOME/.local/bin/clawd" --always-show || code=$?
           test "$code" = 124  # still running when the timeout stopped it
-          "$RUNNER_TEMP"/clawd-*/install.sh --uninstall
-          test ! -e "$HOME/.local/share/clawd-desktop" && test ! -e "$HOME/.local/bin/clawd"
+
+          "$pkg/install.sh"  # update without --autostart turns autostart off
+          test -x "$HOME/.local/bin/clawd"
+          test ! -e "$autostart"
+
+          "$pkg/install.sh" --uninstall
+          test ! -e "$app"
+          test ! -L "$HOME/.local/bin/clawd"
+          test ! -e "$menu"
       - uses: actions/upload-artifact@v5
         with:
           name: linux

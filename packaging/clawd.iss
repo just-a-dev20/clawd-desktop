@@ -9,9 +9,7 @@
 AppId={{6E0C5B7A-3F1D-4C8E-9A2B-C1A4D7E0F5B3}
 AppName=Clawd
 AppVersion={#AppVersion}
-AppVerName=Clawd {#AppVersion}
 DefaultDirName={autopf}\Clawd
-DefaultGroupName=Clawd
 DisableProgramGroupPage=yes
 ; Per-user install by default, no admin prompt; the user can pick "all users" instead.
 PrivilegesRequired=lowest
@@ -38,6 +36,9 @@ Source: "..\dist\Clawd\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 [InstallDelete]
 ; Drop files from an older version's bundle before copying the new one.
 Type: filesandordirs; Name: "{app}\_internal"
+; Remove shortcuts for tasks unticked on this run (Inno only ever adds them).
+Type: files; Name: "{autostartup}\Clawd.lnk"; Tasks: not startup
+Type: files; Name: "{autodesktop}\Clawd.lnk"; Tasks: not desktopicon
 
 [Icons]
 Name: "{autoprograms}\Clawd"; Filename: "{app}\Clawd.exe"
@@ -48,13 +49,14 @@ Name: "{autostartup}\Clawd"; Filename: "{app}\Clawd.exe"; Tasks: startup
 Filename: "{app}\Clawd.exe"; Description: "Start Clawd now"; Flags: nowait postinstall skipifsilent
 
 [Code]
-// Stop this user's running Clawd so its files can be replaced or removed.
+// Stop running Clawds so their files can be replaced or removed. A per-user setup can only
+// stop its own user's; an all-users setup must stop every user's, since they share {app}.
 procedure StopClawd;
 var
   Code: Integer;
 begin
   Exec(ExpandConstant('{sys}\taskkill.exe'),
-    ExpandConstant('/f /im Clawd.exe /fi "USERNAME eq {username}"'),
+    '/f /im Clawd.exe',
     '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 

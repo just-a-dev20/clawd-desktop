@@ -4,10 +4,14 @@
 #   ~/.local/bin/clawd              launcher
 #   an application-menu entry
 #
-#   ./install.sh               install or update
-#   ./install.sh --autostart   also start Clawd when you log in
+#   ./install.sh               install or update (turns autostart off)
+#   ./install.sh --autostart   install or update, and start Clawd when you log in
 #   ./install.sh --uninstall   remove all of the above
 set -e
+case "$1" in
+  "" | --autostart | --uninstall) ;;
+  *) echo "Usage: $0 [--autostart | --uninstall]" >&2; exit 2 ;;
+esac
 here=$(cd "$(dirname "$0")" && pwd)
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 dest="$data/clawd-desktop"
@@ -15,16 +19,22 @@ bin="$HOME/.local/bin"
 menu="$data/applications/clawd.desktop"
 autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/clawd.desktop"
 
+if [ "$1" != "--uninstall" ] && [ ! -x "$here/clawd/clawd" ]; then
+  echo "Run install.sh from the unpacked clawd tarball." >&2
+  exit 1
+fi
+
+# Stop a running Clawd and remove the old install before updating or uninstalling.
+pkill -x -u "$(id -u)" clawd 2>/dev/null || true
+rm -rf "$dest"
+rm -f "$autostart"
+
 if [ "$1" = "--uninstall" ]; then
-  pkill -x -u "$(id -u)" clawd 2>/dev/null || true
-  rm -rf "$dest"
-  rm -f "$bin/clawd" "$menu" "$autostart"
+  rm -f "$bin/clawd" "$menu"
   echo "Clawd removed."
   exit 0
 fi
 
-pkill -x -u "$(id -u)" clawd 2>/dev/null || true
-rm -rf "$dest"
 mkdir -p "$dest" "$bin" "$(dirname "$menu")"
 cp -R "$here/clawd/." "$dest/"
 cp "$here/icon.png" "$dest/icon.png"
