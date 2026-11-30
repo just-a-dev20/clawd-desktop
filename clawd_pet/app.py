@@ -24,7 +24,8 @@ from .t3status import T3Watcher, default_t3_home
 
 FRAME_MS = 50
 DRAG_THRESHOLD = 4
-ICON_PATH = Path(__file__).resolve().parent.parent / "assets" / "icon.ico"
+# A frozen build (PyInstaller) unpacks bundled data under sys._MEIPASS.
+ICON_PATH = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)) / "assets" / "icon.ico"
 
 
 class PetWindow(QWidget):

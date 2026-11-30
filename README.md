@@ -31,7 +31,23 @@ Where it looks for the app: the Microsoft Store and Squirrel installs on Windows
 (`/usr/lib/claude-desktop*`, `/opt/Claude*`, Flatpak). Point it elsewhere with
 `--claude-asar PATH` or `CLAWD_CLAUDE_ASAR`.
 
-## Run
+## Install
+
+Download from the [Releases](https://github.com/just-a-dev20/clawd-desktop/releases) page. No Python needed.
+
+- **Windows:** run `Clawd-Setup-<version>.exe`. It installs for your user only (no admin
+  prompt) unless you choose all users, adds a Start menu entry, and can start Clawd when you
+  sign in. Uninstall from *Settings > Apps*. The installer isn't code-signed, so SmartScreen
+  may warn: choose *More info > Run anyway*.
+- **Linux (x86_64):** unpack `clawd-<version>-linux-x86_64.tar.gz` and run `./install.sh`
+  (add `--autostart` to start Clawd when you log in). It installs to
+  `~/.local/share/clawd-desktop`, links `~/.local/bin/clawd` and adds an app-menu entry.
+  Remove it with `./install.sh --uninstall`.
+
+The builds don't include any Claude app sprites either: they read them from your own Claude
+install at runtime, as described above.
+
+## Run from source
 
 Windows:
 
@@ -123,6 +139,19 @@ python -m clawd_pet.t3status
   X-GNOME-Autostart-enabled=true
   ```
 
+## Build
+
+```sh
+python -m pip install -r requirements.txt -r requirements-build.txt
+python packaging/build.py
+```
+
+This makes a standalone app folder with PyInstaller (`dist/Clawd/Clawd.exe` or
+`dist/clawd/clawd`), then the installer: `dist/Clawd-Setup-<version>.exe` on Windows (needs
+[Inno Setup 6](https://jrsoftware.org/isinfo.php)) or `dist/clawd-<version>-linux-x86_64.tar.gz`
+on Linux. `--app-only` skips the installer. CI builds and smoke-tests both on every pull
+request; pushing a `v*` tag publishes them as a GitHub release.
+
 ## Layout
 
 | File | Purpose |
@@ -133,3 +162,7 @@ python -m clawd_pet.t3status
 | `clawd_pet/animation.py` | GSAP-style tween timelines and the idle/working state machine; produces a `Pose` per frame |
 | `clawd_pet/sprite.py` | Renderer: rectangles on a 64x36 grid, scaled, legs clipped at the ground |
 | `clawd_pet/app.py` | Transparent, frameless, always-on-top Qt window |
+| `packaging/build.py` | Builds the app and the installer or tarball |
+| `packaging/clawd.spec` | PyInstaller spec |
+| `packaging/clawd.iss` | Inno Setup script for the Windows installer |
+| `packaging/linux/install.sh` | Per-user Linux installer shipped in the tarball |
